@@ -1,0 +1,6 @@
+{
+  "name": "Openex",
+  "description": "Explore Beyond Answers. An AI-powered search and answer engine combining real-time web grounding, structured research reports, Spaces workspaces, and knowledge discovery.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

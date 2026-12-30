@@ -1,0 +1,206 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-emerald-accent: #059669;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Signature subtle dotted research canvas matching the minimalist workspace shell */
+.openex-dot-canvas {
+  background-image: radial-gradient(rgba(15, 23, 42, 0.09) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.dark .openex-dot-canvas {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Refined minimalist scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.45);
+}
+
+/* Prose formatting inside streamed answers */
+.openex-prose {
+  font-size: 0.95rem;
+  line-height: 1.72;
+  color: inherit;
+}
+
+.openex-prose p {
+  margin-bottom: 0.9rem;
+}
+
+.openex-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.openex-prose h1,
+.openex-prose h2,
+.openex-prose h3,
+.openex-prose h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 1.4rem;
+  margin-bottom: 0.55rem;
+}
+
+.openex-prose h1 {
+  font-size: 1.4rem;
+}
+
+.openex-prose h2 {
+  font-size: 1.15rem;
+}
+
+.openex-prose h3 {
+  font-size: 1.02rem;
+}
+
+.openex-prose ul,
+.openex-prose ol {
+  margin: 0.65rem 0 0.95rem 1.35rem;
+}
+
+.openex-prose ul {
+  list-style-type: disc;
+}
+
+.openex-prose ol {
+  list-style-type: decimal;
+}
+
+.openex-prose li {
+  margin-bottom: 0.35rem;
+}
+
+.openex-prose blockquote {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(113, 113, 122, 0.2);
+  background: rgba(16, 185, 129, 0.04);
+}
+
+.openex-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.openex-prose th,
+.openex-prose td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid rgba(113, 113, 122, 0.18);
+  text-align: left;
+}
+
+.openex-prose th {
+  font-weight: 600;
+  font-family: var(--font-display);
+}
+
+.openex-prose a {
+  color: #059669;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(5, 150, 105, 0.35);
+}
+
+.dark .openex-prose a {
+  color: #34d399;
+  text-decoration-color: rgba(52, 211, 153, 0.35);
+}
+
+/* Highlight.js minimal dual-theme token colors */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal {
+  color: #059669;
+}
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-literal {
+  color: #34d399;
+}
+.hljs-string,
+.hljs-attr {
+  color: #0369a1;
+}
+.dark .hljs-string,
+.dark .hljs-attr {
+  color: #7dd3fc;
+}
+.hljs-number,
+.hljs-symbol {
+  color: #b45309;
+}
+.dark .hljs-number,
+.dark .hljs-symbol {
+  color: #fbbf24;
+}
+.hljs-comment {
+  color: #71717a;
+  font-style: italic;
+}
+.hljs-title,
+.hljs-function {
+  color: #4f46e5;
+}
+.dark .hljs-title,
+.dark .hljs-function {
+  color: #a5b4fc;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
