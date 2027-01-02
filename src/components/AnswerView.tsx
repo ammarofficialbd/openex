@@ -12,6 +12,7 @@ import {
   ThumbsUp,
   ArrowRight,
   Trash2,
+  Database,
 } from 'lucide-react';
 import type {
   AttachmentItem,
@@ -22,6 +23,7 @@ import type {
 } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { SearchComposer } from './SearchComposer';
+import { CaseMemory } from './CaseMemory';
 
 interface AnswerViewProps {
   conversation: ConversationItem;
@@ -69,6 +71,7 @@ export const AnswerView: React.FC<AnswerViewProps> = ({
   isStreaming,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -83,6 +86,11 @@ export const AnswerView: React.FC<AnswerViewProps> = ({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {conversation.localOnly && <div className="mx-auto flex w-full max-w-[820px] justify-end px-4 pt-3">
+        {conversation.bdKind && <span className="mr-auto self-center text-xs font-medium text-emerald-700 dark:text-emerald-300">Bangladesh · {conversation.bdKind === 'study' ? 'Academy study' : 'Investigation'}</span>}
+        <button onClick={() => setMemoryOpen(true)} className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"><Database className="h-4 w-4 text-emerald-600" /> Case memory</button>
+      </div>}
+      {conversation.localOnly && memoryOpen && <CaseMemory key={conversation.id} caseId={conversation.id} onClose={() => setMemoryOpen(false)} />}
       {/* Scrollable Answer Thread */}
       <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         <div className="mx-auto max-w-[820px] space-y-10 pb-8">
@@ -112,6 +120,34 @@ export const AnswerView: React.FC<AnswerViewProps> = ({
 
             return (
               <div key={msg.id} className="space-y-4">
+                {['argus', 'spectra', 'dual'].includes(msg.model) && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400" role="status">
+                    <span className="rounded-md border border-emerald-500/25 bg-emerald-500/5 px-2 py-1 font-semibold text-emerald-700 dark:text-emerald-300">
+                      {msg.model === 'dual' ? 'ARGUS + SPECTRA' : msg.model.toUpperCase()}
+                    </span>
+                    {msg.isStreaming && <span>{msg.intelligenceStage || "Submitting request"}</span>}
+                  </div>
+                )}
+                {msg.intelligenceProgress && <details open={msg.isStreaming || undefined} className="rounded-xl border border-zinc-200 p-3 text-xs dark:border-zinc-800">
+                  <summary className="cursor-pointer font-medium">OX-Core performance ? {(msg.intelligenceProgress.elapsedMs/1000).toFixed(1)}s</summary>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    <span>ARGUS: {msg.model==='spectra'?'Not requested':msg.intelligenceProgress.argus}</span><span>SPECTRA: {msg.model==='argus'?'Not requested':msg.intelligenceProgress.spectra}</span>
+                    <span>Model: {msg.intelligenceProgress.model || 'Checking'}</span><span>Health: {msg.intelligenceProgress.health}</span>
+                    <span>Queue: {msg.intelligenceProgress.queuePosition ? 'Position '+msg.intelligenceProgress.queuePosition : msg.isStreaming?'Active':'Finished'}</span><span>CPU: {msg.intelligenceProgress.cpuPercent ?? '?'}%</span>
+                    <span>RAM: {(msg.intelligenceProgress.ramUsedBytes/1073741824).toFixed(1)} / {(msg.intelligenceProgress.ramTotalBytes/1073741824).toFixed(1)} GB</span>
+                    <span>GPU/VRAM: {msg.intelligenceProgress.modelVramBytes===undefined?'Unavailable':(msg.intelligenceProgress.modelVramBytes/1073741824).toFixed(2)+' GB model residency'}</span>
+                    <span>First token: {msg.intelligenceProgress.firstTokenMs===undefined?'Waiting':(msg.intelligenceProgress.firstTokenMs/1000).toFixed(1)+'s'}</span>
+                    <span>Documents: {msg.intelligenceProgress.documentMs===undefined?'Pending':(msg.intelligenceProgress.documentMs/1000).toFixed(1)+'s'}</span>
+                    <span>Extraction cache: {msg.intelligenceProgress.cacheHits}/{msg.intelligenceProgress.cacheRequests} hits</span>
+                    <span className="break-all">Request: {msg.intelligenceProgress.requestId}</span>
+                  </div>
+                  {msg.intelligenceProgress.rag&&<div className="mt-2 border-t border-zinc-200 pt-2 text-xs dark:border-zinc-800">Hybrid RAG: {msg.intelligenceProgress.rag.semantic?"FTS5 + semantic":"FTS5 lexical"} ? {msg.intelligenceProgress.rag.latencyMs}ms ? {msg.intelligenceProgress.rag.chunks} chunks ? {msg.intelligenceProgress.rag.embedded} embedded ? {msg.intelligenceProgress.rag.reused} reused documents</div>}
+                  {msg.intelligenceProgress.corpus&&<p className="mt-2 text-xs">Owner corpus: {msg.intelligenceProgress.corpus.hits} references ? {msg.intelligenceProgress.corpus.latencyMs}ms ? {msg.intelligenceProgress.corpus.semantic?"Hybrid":"Lexical"}</p>}
+                  {msg.intelligenceProgress.taskGraph?.map(task=><div key={task.id} className="mt-1 text-xs">{task.id} ? {task.status}</div>)}
+                  {msg.intelligenceProgress.passes.map((pass,i)=><div key={i} className="mt-2 border-t border-zinc-200 pt-2 dark:border-zinc-800">{pass.phase} ? {pass.model}<br/>{(pass.durationMs/1000).toFixed(1)}s ? load {pass.loadMs===undefined?'?':(pass.loadMs/1000).toFixed(1)+'s'} ? tokens {pass.promptTokens??'?'} in / {pass.outputTokens??'?'} out ? {pass.tokensPerSecond?.toFixed(1)??'?'} tok/s</div>)}
+                </details>}
+                {msg.isStreaming && <button type="button" onClick={onStop} className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700">Cancel request</button>}
+                {msg.error && !msg.isStreaming && <button type="button" onClick={()=>onRegenerate(msg.id)} className="rounded-lg border border-zinc-300 px-3 py-1.5 text-xs dark:border-zinc-700">Retry analysis</button>}
                 {/* Quiet search query trace while streaming or grounded */}
                 {msg.searchQueries && msg.searchQueries.length > 0 && msg.isStreaming && (
                   <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
@@ -134,11 +170,7 @@ export const AnswerView: React.FC<AnswerViewProps> = ({
                   {msg.content ? (
                     <MarkdownRenderer content={msg.content} sources={msg.sources} />
                   ) : msg.isStreaming ? (
-                    <div className="space-y-2.5 animate-pulse py-2">
-                      <div className="h-4 w-11/12 rounded bg-zinc-200/80 dark:bg-zinc-800" />
-                      <div className="h-4 w-4/5 rounded bg-zinc-200/80 dark:bg-zinc-800" />
-                      <div className="h-4 w-2/3 rounded bg-zinc-100 dark:bg-zinc-800/70" />
-                    </div>
+                    <p className="text-sm text-zinc-500 py-2">Preparing the response. Progress will update as work proceeds.</p>
                   ) : null}
                 </div>
 
@@ -190,22 +222,34 @@ export const AnswerView: React.FC<AnswerViewProps> = ({
                         <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
                       </button>
 
-                      <button
+                      {!conversation.localOnly && <button
                         type="button"
                         onClick={onShare}
                         className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 transition-colors cursor-pointer"
                       >
                         <Share2 className="h-3.5 w-3.5" />
                         <span>Share</span>
-                      </button>
+                      </button>}
 
                       <button
                         type="button"
-                        onClick={() => onOpenReport(questionForReport, msg.content, msg.sources)}
+                        onClick={() => {
+                          if (!conversation.localOnly) {
+                            onOpenReport(questionForReport, msg.content, msg.sources);
+                            return;
+                          }
+                          const report = new Blob([`# ${questionForReport}\n\n${msg.content}`], { type: 'text/markdown;charset=utf-8' });
+                          const url = URL.createObjectURL(report);
+                          const link = document.createElement('a');
+                          link.href = url;
+                          link.download = 'openex-intelligence-report.md';
+                          link.click();
+                          setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        }}
                         className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-zinc-500 hover:bg-zinc-100 hover:text-emerald-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                       >
                         <FileText className="h-3.5 w-3.5" />
-                        <span>Report view</span>
+                        <span>{conversation.localOnly ? 'Download report' : 'Report view'}</span>
                       </button>
                     </div>
 
@@ -311,6 +355,7 @@ export const AnswerView: React.FC<AnswerViewProps> = ({
             focusCategory={focusCategory}
             onFocusCategoryChange={onFocusCategoryChange}
             model={model}
+            intelligenceOnly={Boolean(conversation.localOnly)}
             onModelChange={onModelChange}
             plan={plan}
             onUpgradePrompt={onUpgradePrompt}
@@ -319,7 +364,7 @@ export const AnswerView: React.FC<AnswerViewProps> = ({
             placeholder="Ask a follow-up question..."
           />
           <div className="mt-2 text-center text-[11px] text-zinc-400 dark:text-zinc-500">
-            Openex cites live retrieved sources. Verify critical claims against primary references.
+            {conversation.localOnly ? 'Intelligence evidence and assessments are saved in your local database.' : 'Openex cites live retrieved sources. Verify critical claims against primary references.'}
           </div>
         </div>
       </div>

@@ -6,7 +6,7 @@ export type SearchModeId =
   | 'writing'
   | 'coding';
 
-export type FocusCategory = 'all' | 'web' | 'science' | 'tech' | 'business' | 'news';
+export type FocusCategory = 'all' | 'web' | 'science' | 'tech' | 'business' | 'news' | 'legal';
 
 export type PlanTier = 'free' | 'pro';
 
@@ -18,6 +18,8 @@ export type NavSection =
   | 'spaces'
   | 'library'
   | 'history'
+  | 'bangladesh'
+  | 'owner'
   | 'settings'
   | 'profile';
 
@@ -34,9 +36,10 @@ export interface AttachmentItem {
   name: string;
   mimeType: string;
   sizeBytes: number;
-  kind: 'text' | 'image' | 'pdf';
+  kind: 'text' | 'image' | 'pdf' | 'binary';
   content: string; // plain text excerpt or base64 data (without data: prefix)
   previewUrl?: string;
+  localOnly?: boolean;
 }
 
 export interface MessageItem {
@@ -52,6 +55,8 @@ export interface MessageItem {
   createdAt: string;
   isStreaming?: boolean;
   searchQueries?: string[];
+  intelligenceStage?: string;
+  intelligenceProgress?: import("../intelligence/ox-core").Progress;
   reportData?: ResearchReportData | null;
   error?: string;
 }
@@ -76,6 +81,9 @@ export interface ConversationItem {
   title: string;
   mode: SearchModeId;
   model: string;
+  localOnly?: boolean;
+  jurisdiction?: 'Bangladesh';
+  bdKind?: 'investigation' | 'study';
   spaceId: string;
   pinned: boolean;
   bookmarked: boolean;

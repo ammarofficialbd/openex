@@ -56,6 +56,7 @@ interface SearchComposerProps {
   compact?: boolean;
   autoFocus?: boolean;
   placeholder?: string;
+  intelligenceOnly?: boolean;
 }
 
 interface SpeechRecognitionInstance {
@@ -87,6 +88,7 @@ export const SearchComposer: React.FC<SearchComposerProps> = ({
   compact = false,
   autoFocus = false,
   placeholder,
+  intelligenceOnly = false,
 }) => {
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
   const [modelOpen, setModelOpen] = useState(false);
@@ -99,6 +101,7 @@ export const SearchComposer: React.FC<SearchComposerProps> = ({
 
   const activeMode = SEARCH_MODES.find((m) => m.id === mode) || SEARCH_MODES[0];
   const activeModel = AI_MODELS.find((m) => m.id === model) || AI_MODELS[0];
+  const intelligenceActive = ['argus', 'spectra', 'dual'].includes(model);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -119,15 +122,22 @@ export const SearchComposer: React.FC<SearchComposerProps> = ({
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []).slice(0, 4);
-    const maxBytes = (plan === 'pro' ? 20 : 5) * 1024 * 1024;
+    const maxMb = intelligenceActive ? 5 : plan === 'pro' ? 20 : 5;
+    const maxBytes = maxMb * 1024 * 1024;
     const processed: AttachmentItem[] = [];
 
     for (const file of files) {
       if (file.size > maxBytes) {
-        setVoiceError(`"${file.name}" exceeds your ${plan === 'pro' ? '20MB' : '5MB'} limit.`);
+        setVoiceError(`"${file.name}" exceeds your ${maxMb}MB limit.`);
         continue;
       }
       const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      if (intelligenceActive) {
+        const dataUrl = await readAsDataUrl(file);
+        const base64 = dataUrl.split(',')[1] || '';
+        processed.push({ id,name:file.name,mimeType:file.type||'application/octet-stream',sizeBytes:file.size,kind:file.type.startsWith('image/')?'image':/\.pdf$/i.test(file.name)?'pdf':'binary',content:base64,localOnly:true });
+        continue;
+      }
       if (file.type.startsWith('image/')) {
         const dataUrl = await readAsDataUrl(file);
         const base64 = dataUrl.split(',')[1] || '';
@@ -238,7 +248,17 @@ export const SearchComposer: React.FC<SearchComposerProps> = ({
   return (
     <div className="w-full">
       {/* Attached search mode tabs along the top edge matching the minimalist reference layout */}
-      {showModeTabs && (
+      {showModeTabs && intelligenceActive && (
+        <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2" role="group" aria-label="Intelligence modes">
+          {AI_MODELS.filter(item => ['argus', 'spectra', 'dual'].includes(item.id)).map(item => (
+            <button key={item.id} type="button" aria-pressed={model === item.id} onClick={() => onModelChange(item.id)}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${model === item.id ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {showModeTabs && !intelligenceActive && (
         <div
           role="tablist"
           aria-label="Search modes"
@@ -275,7 +295,18 @@ export const SearchComposer: React.FC<SearchComposerProps> = ({
         }`}
       >
         {/* Optional Focus category selector row */}
-        {mode === 'focus' && (
+        {intelligenceActive && (
+          <div className="flex items-center gap-1.5 border-b border-zinc-100 dark:border-zinc-800 px-3.5 py-2 text-xs">
+            <span className="text-zinc-500 mr-1">Specialty</span>
+            {[{ id: 'all' as const, label: 'General · Qwen' }, { id: 'legal' as const, label: 'Legal · SaulLM' }].map(option => (
+              <button key={option.id} type="button" aria-pressed={option.id === 'legal' ? focusCategory === 'legal' : focusCategory !== 'legal'} onClick={() => onFocusCategoryChange(option.id)}
+                className={`rounded-md px-2 py-1 font-medium ${(option.id === 'legal' ? focusCategory === 'legal' : focusCategory !== 'legal') ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}>
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {mode === 'focus' && !intelligenceActive && (
           <div className="flex items-center gap-1 overflow-x-auto border-b border-zinc-100 dark:border-zinc-800 px-3.5 py-2">
             {FOCUS_CATEGORIES.map((cat) => (
               <button
@@ -329,7 +360,7 @@ export const SearchComposer: React.FC<SearchComposerProps> = ({
           onKeyDown={handleKeyDown}
           autoFocus={autoFocus}
           rows={compact ? 1 : 2}
-          placeholder={placeholder || activeMode.placeholder}
+          placeholder={intelligenceActive ? (model === 'argus' ? 'Describe the case or attach evidence to investigate…' : model === 'spectra' ? 'What claim or evidence should SPECTRA review?' : 'Ask both agents to assess a case…') : placeholder || activeMode.placeholder}
           aria-label="Search query"
           className={`w-full resize-none bg-transparent text-[15px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 dark:text-zinc-100 dark:placeholder:text-zinc-500 focus:outline-none ${
             compact ? 'px-4 pt-3.5 pb-2' : 'px-5 pt-4 pb-3'
@@ -348,14 +379,14 @@ export const SearchComposer: React.FC<SearchComposerProps> = ({
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".txt,.md,.csv,.json,.pdf,image/*"
+              accept={intelligenceActive ? '.txt,.md,.csv,.json,.tsv,.pdf,.docx,.xlsx,image/*,audio/*' : '.txt,.md,.csv,.json,.pdf,image/*'}
               className="hidden"
               onChange={handleFilesSelected}
             />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              title="Attach file (Text, Markdown, CSV, PDF, or Image)"
+              title={intelligenceActive ? 'Archive original evidence (text and searchable PDF analyzed; other files need transcription)' : 'Attach file (Text, Markdown, CSV, PDF, or Image)'}
               aria-label="Attach file"
               className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-zinc-200/80 dark:border-zinc-700 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 transition-colors cursor-pointer"
             >
@@ -388,11 +419,11 @@ export const SearchComposer: React.FC<SearchComposerProps> = ({
               </button>
 
               {modelOpen && (
-                <div className="absolute bottom-full left-0 mb-2 w-72 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#1A1D23] p-1.5 shadow-xl z-50">
+                <div className="absolute bottom-full left-0 mb-2 w-72 max-h-[60vh] overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#1A1D23] p-1.5 shadow-xl z-50">
                   <div className="px-2.5 py-1.5 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
-                    Select AI model
+                    Select intelligence agent or model
                   </div>
-                  {AI_MODELS.map((item) => {
+                  {AI_MODELS.filter(item=>!intelligenceOnly||['argus','spectra','dual'].includes(item.id)).map((item) => {
                     const locked = item.tier === 'pro' && plan !== 'pro';
                     const selected = item.id === model;
                     return (

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Check, Download, Loader2, LogOut, Monitor, Moon, Server, Sun, User as UserIcon } from 'lucide-react';
 import { AI_MODELS, PLAN_CONFIG, SEARCH_MODES } from '../config/models';
 import type { ConversationItem, PlanTier, SearchModeId, ThemeMode } from '../types';
-import type { User } from '../lib/firebase';
+import type { User } from '../lib/database';
 
 interface SettingsViewProps {
   theme: ThemeMode;
@@ -196,7 +196,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </h2>
           </div>
           <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-            Select <span className="font-medium text-zinc-700 dark:text-zinc-300">Ollama · qwen3.5:4b</span> in the model selector to stream replies through Openex&apos;s server-side proxy (<span className="font-mono">/api/chat</span>). Run Openex locally for <span className="font-mono">http://localhost:11434</span>, or enter an HTTPS tunnel URL when using the hosted preview.
+            Select <span className="font-medium text-zinc-700 dark:text-zinc-300">Ollama · sec-math-llm</span> in the model selector to stream replies through Openex&apos;s server-side proxy (<span className="font-mono">/api/chat</span>). Run Openex locally for <span className="font-mono">http://localhost:11434</span>, or enter an HTTPS tunnel URL when using the hosted preview.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -219,7 +219,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="text"
                 value={ollamaModel}
                 onChange={(e) => onOllamaModelChange(e.target.value)}
-                placeholder="qwen3.5:4b"
+                placeholder="sec-math-llm"
                 className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#14161A] px-3 py-2 text-sm font-mono text-zinc-900 dark:text-zinc-100 focus:border-emerald-500 focus:outline-none"
               />
             </div>
@@ -341,7 +341,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {user ? user.displayName || 'Openex Explorer' : 'Guest Session'}
               </div>
               <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                {user ? user.email : 'Sign in to sync history, Spaces, and Library across devices.'}
+                {user ? user.email : 'Sign in to save history, Spaces, and Library in your local database.'}
               </div>
               <div className="mt-1.5 flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
                 <span className="font-medium text-emerald-700 dark:text-emerald-400">

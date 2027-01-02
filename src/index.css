@@ -75,6 +75,18 @@
   margin-bottom: 0;
 }
 
+.openex-prose .katex {
+  font-size: 1.08em;
+}
+
+.openex-prose .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.6rem 0;
+  margin: 0.8rem 0;
+}
+
 .openex-prose h1,
 .openex-prose h2,
 .openex-prose h3,

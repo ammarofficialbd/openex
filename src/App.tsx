@@ -21,30 +21,31 @@ import {
   Zap,
   FileText,
   GraduationCap,
+  ShieldCheck,
 } from 'lucide-react';
 import {
-  auth,
+
   onAuthStateChanged,
-  testFirestoreConnection,
+
   ensureUserProfile,
   updateUserPreferences,
   loadUserConversations,
   loadConversationMessages,
   upsertConversation,
   deleteUserConversation,
-  saveMessageToCloud,
+  saveMessage,
   loadUserSpaces,
   saveUserSpace,
   deleteUserSpace,
-  addSpaceDocumentToCloud,
-  deleteSpaceDocumentFromCloud,
+  addSpaceDocument,
+  deleteSpaceDocument,
   loadUserLibrary,
   saveLibraryBookmark,
   removeLibraryBookmark,
   logoutUser,
   generateId,
   type User,
-} from './lib/firebase';
+} from './lib/database';
 import { PLAN_CONFIG, SUGGESTED_QUERIES } from './config/models';
 import type {
   AttachmentItem,
@@ -63,11 +64,13 @@ import type {
 } from './types';
 import { BrandLogo, OpenexMark } from './components/BrandLogo';
 import { SearchComposer } from './components/SearchComposer';
+import { BangladeshView } from './components/BangladeshView';
 import { AnswerView } from './components/AnswerView';
 import { ReportView } from './components/ReportView';
 import { DiscoverView } from './components/DiscoverView';
 import { SpacesView } from './components/SpacesView';
 import { LibraryView, HistoryView } from './components/LibraryHistoryView';
+import { OwnerConsole } from './components/OwnerConsole';
 import { SettingsView, ProfileView } from './components/SettingsProfileView';
 import { AuthModal } from './components/AuthModal';
 import { EcosystemLauncher, type EcosystemApp } from './components/EcosystemLauncher';
@@ -77,6 +80,7 @@ const GUEST_STORAGE_KEY = 'openex_guest_state_v1';
 const THEME_STORAGE_KEY = 'openex_theme_v1';
 const USAGE_STORAGE_KEY = 'openex_daily_usage_v1';
 const OLLAMA_STORAGE_KEY = 'openex_ollama_v1';
+const isAgentModel = (model: string) => ['argus', 'spectra', 'dual'].includes(model);
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -136,7 +140,7 @@ function OpenexApp() {
   });
   const [plan, setPlan] = useState<PlanTier>('free');
   const [defaultMode, setDefaultMode] = useState<SearchModeId>('quick');
-  const [defaultModel, setDefaultModel] = useState<string>('openex-core');
+  const [defaultModel, setDefaultModel] = useState<string>('argus');
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState<string>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(OLLAMA_STORAGE_KEY) || '{}') as { baseUrl?: string };
@@ -153,19 +157,20 @@ function OpenexApp() {
     } catch {
       // ignore
     }
-    return 'qwen3.5:4b';
+    return 'sec-math-llm';
   });
   const [dailySearchCount, setDailySearchCount] = useState<number>(() => loadDailyUsage());
 
   // Composer state
   const [mode, setMode] = useState<SearchModeId>('quick');
   const [focusCategory, setFocusCategory] = useState<FocusCategory>('all');
-  const [model, setModel] = useState<string>('openex-core');
+  const [model, setModel] = useState<string>('argus');
   const [queryInput, setQueryInput] = useState('');
   const [activeSpaceId, setActiveSpaceId] = useState<string>('');
 
   // Data state
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
+
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [spaces, setSpaces] = useState<SpaceItem[]>([]);
@@ -174,6 +179,7 @@ function OpenexApp() {
   // Streaming & Report state
   const [isStreaming, setIsStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const retryFiles = useRef<{id:string;files:AttachmentItem[]}|null>(null);
   const [reportState, setReportState] = useState<{
     open: boolean;
     question: string;
@@ -221,11 +227,6 @@ function OpenexApp() {
     apply(theme === 'dark');
   }, [theme]);
 
-  // Initial Firestore connectivity probe
-  useEffect(() => {
-    testFirestoreConnection();
-  }, []);
-
   // Restore guest state before auth resolves
   const loadGuestState = useCallback(() => {
     try {
@@ -244,58 +245,82 @@ function OpenexApp() {
     }
   }, []);
 
-  // Persist guest state cleanly when unauthenticated
+  // Hydrate a session-scoped MySQL workspace, including guest sessions.
   useEffect(() => {
-    if (!authReady || user) return;
-    try {
-      localStorage.setItem(
-        GUEST_STORAGE_KEY,
-        JSON.stringify({
-          conversations: conversations.slice(0, 30),
-          spaces: spaces.slice(0, 15),
-          bookmarks: bookmarks.slice(0, 40),
-        })
-      );
-    } catch {
-      // ignore quota error
-    }
-  }, [authReady, user, conversations, spaces, bookmarks]);
-
-  // Auth listener + Firestore cloud hydration
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+    let revision = 0;
+    const unsubscribe = onAuthStateChanged(async nextUser => {
+      const current = ++revision;
+      abortRef.current?.abort();
+      retryFiles.current=null;
       setUser(nextUser);
-      setAuthReady(true);
-
-      if (nextUser) {
-        try {
+      setAuthReady(false);
+      setConversations([]);
+      setSpaces([]);
+      setBookmarks([]);
+      setActiveConvId(null);
+      setOpenTabIds([]);
+      const uid = nextUser?.uid || '';
+      let navigation: { nav?: NavSection; active?: string; tabs?: string[]; space?: string } = {};
+      try { navigation = JSON.parse(sessionStorage.getItem('openex-navigation:' + uid) || '{}'); } catch { /* invalid navigation */ }
+      try {
+        if (nextUser) {
           const prefs = await ensureUserProfile(nextUser);
-          if (prefs) {
-            setTheme(prefs.theme);
-            setDefaultMode(prefs.defaultMode);
-            setMode(prefs.defaultMode);
-            setDefaultModel(prefs.defaultModel);
-            setModel(prefs.defaultModel);
-            setPlan(prefs.plan);
-          }
-          const [cloudConvs, cloudSpaces, cloudLib] = await Promise.all([
-            loadUserConversations(nextUser.uid),
-            loadUserSpaces(nextUser.uid),
-            loadUserLibrary(nextUser.uid),
-          ]);
-          setConversations(cloudConvs);
-          setSpaces(cloudSpaces);
-          setBookmarks(cloudLib);
-        } catch (err) {
-          console.error('Failed to hydrate user data:', err);
-          showToast('Cloud sync encountered an issue. Local session remains active.');
+          if (current !== revision) return;
+          setTheme(prefs.theme);
+          setDefaultMode(prefs.defaultMode);
+          setMode(prefs.defaultMode);
+          setDefaultModel(prefs.defaultModel);
+          setModel(prefs.defaultModel);
+          setPlan(prefs.plan);
         }
-      } else {
-        loadGuestState();
+        const [stored, storedSpaces, storedLibrary] = await Promise.all([
+          loadUserConversations(uid), loadUserSpaces(uid), loadUserLibrary(uid),
+        ]);
+        const hydrated = await Promise.all(stored.map(async conv => ({ ...conv, messages: await loadConversationMessages(uid, conv.id) })));
+        if (current !== revision) return;
+        if (!nextUser && !stored.length && !storedSpaces.length && !storedLibrary.length) {
+          // Import legacy guest browser records into the new local database once.
+          let legacy: { conversations?: ConversationItem[]; spaces?: SpaceItem[]; bookmarks?: LibraryBookmarkItem[] } = {};
+          try { legacy = JSON.parse(localStorage.getItem(GUEST_STORAGE_KEY) || '{}'); } catch { /* malformed legacy state */ }
+          for (const conv of legacy.conversations || []) {
+            await upsertConversation(uid, conv);
+            for (const msg of conv.messages) await saveMessage(uid, conv.id, { ...msg, isStreaming: false });
+          }
+          for (const space of legacy.spaces || []) {
+            await saveUserSpace(uid, space);
+            for (const doc of space.documents) await addSpaceDocument(uid, space.id, doc);
+          }
+          for (const bookmark of legacy.bookmarks || []) await saveLibraryBookmark(uid, bookmark);
+          if (current === revision) {
+            loadGuestState();
+            localStorage.removeItem(GUEST_STORAGE_KEY);
+          }
+        } else {
+          setConversations(hydrated);
+          setSpaces(storedSpaces);
+          setBookmarks(storedLibrary);
+          const target = hydrated.find(c => c.id === navigation.active);
+          setActiveConvId(target?.id || null);
+          setOpenTabIds((navigation.tabs || []).filter(id => hydrated.some(c => c.id === id)));
+          setActiveSpaceId(storedSpaces.some(s => s.id === navigation.space) ? navigation.space! : '');
+          setActiveNav(navigation.nav || 'home');
+          if (target) { setModel(target.model); setMode(target.mode); if (target.bdKind) setFocusCategory('legal'); }
+        }
+      } catch (err) {
+        if (current !== revision) return;
+        if (!nextUser) loadGuestState();
+        showToast(err instanceof Error ? err.message : 'Local database is unavailable.');
+      } finally {
+        if (current === revision) setAuthReady(true);
       }
     });
-    return unsubscribe;
+    return () => { revision++; unsubscribe(); };
   }, [loadGuestState, showToast]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    sessionStorage.setItem('openex-navigation:' + (user?.uid || ''), JSON.stringify({nav: activeNav, active: activeConvId, tabs: openTabIds, space: activeSpaceId}));
+  }, [authReady, user?.uid, activeNav, activeConvId, openTabIds, activeSpaceId]);
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConvId) || null,
@@ -314,11 +339,13 @@ function OpenexApp() {
       setReportState((prev) => ({ ...prev, open: false }));
       setOpenTabIds((prev) => (prev.includes(convId) ? prev : [...prev.slice(-4), convId]));
 
-      // Lazy load messages from Firestore when opening a hydrated thread
+      // Lazy load messages from MySQL when opening a hydrated thread
       const target = conversations.find((c) => c.id === convId);
-      if (user && target && target.messages.length === 0) {
+      if (target?.localOnly && isAgentModel(target.model)) setModel(target.model);
+      if (target?.bdKind) { setFocusCategory('legal'); setActiveSpaceId(''); }
+      if (authReady && target && target.messages.length === 0) {
         try {
-          const msgs = await loadConversationMessages(user.uid, convId);
+          const msgs = await loadConversationMessages(user?.uid || '', convId);
           setConversations((prev) =>
             prev.map((c) => (c.id === convId ? { ...c, messages: msgs } : c))
           );
@@ -327,7 +354,7 @@ function OpenexApp() {
         }
       }
     },
-    [conversations, user]
+    [conversations, user, authReady]
   );
 
   const handleNewSearch = useCallback(() => {
@@ -388,7 +415,9 @@ function OpenexApp() {
       opts?: { overrideTitle?: string; overrideConvId?: string; overrideHistory?: MessageItem[]; regenerateMsgId?: string }
     ) => {
       const prompt = rawPrompt.trim();
+      if (!authReady) { showToast('Wait for the local database to connect.'); return; }
       if (!prompt && attachments.length === 0) return;
+      if (!isAgentModel(model) && attachments.some(a=>a.localOnly)) { showToast('Select a local intelligence agent for private evidence.'); return; }
 
       const limit = PLAN_CONFIG[plan].dailySearchLimit;
       if (dailySearchCount >= limit) {
@@ -401,8 +430,10 @@ function OpenexApp() {
       const controller = new AbortController();
       abortRef.current = controller;
 
-      const effectiveConvId = opts?.overrideConvId || activeConvId || generateId('conv');
-      const existingConv = conversations.find((c) => c.id === effectiveConvId);
+      const localOnly = isAgentModel(model);
+      const selectedConversation = conversations.find(c => c.id === (opts?.overrideConvId || activeConvId));
+      const existingConv = selectedConversation && Boolean(selectedConversation.localOnly) === localOnly ? selectedConversation : undefined;
+      const effectiveConvId = existingConv?.id || generateId('conv');
       const isNew = !existingConv;
       const spaceIdForConv = existingConv?.spaceId || activeSpaceId || '';
       const spaceForConv = spaces.find((s) => s.id === spaceIdForConv);
@@ -426,6 +457,7 @@ function OpenexApp() {
       };
 
       const assistantMsgId = opts?.regenerateMsgId || generateId('msg');
+      if(attachments.length) retryFiles.current={id:assistantMsgId,files:attachments};
       const assistantPlaceholder: MessageItem = {
         id: assistantMsgId,
         role: 'assistant',
@@ -439,7 +471,7 @@ function OpenexApp() {
         isStreaming: true,
       };
 
-      const priorHistory = (opts?.overrideHistory ?? existingConv?.messages ?? []).filter(
+      const priorHistory = (existingConv ? opts?.overrideHistory ?? existingConv.messages : []).filter(
         (m) => !m.isStreaming && m.content.trim().length > 0
       );
 
@@ -467,6 +499,7 @@ function OpenexApp() {
           title,
           mode,
           model,
+          localOnly,
           spaceId: spaceIdForConv,
           pinned: false,
           bookmarked: false,
@@ -488,31 +521,30 @@ function OpenexApp() {
       setIsStreaming(true);
       setDailySearchCount(incrementDailyUsage());
 
-      // Persist initial conversation & user message to Firestore
-      if (user) {
-        upsertConversation(user.uid, updatedConv).catch(() => {});
-        if (!opts?.regenerateMsgId) {
-          saveMessageToCloud(user.uid, effectiveConvId, userMsg).catch(() => {});
-        }
-      }
-
       let finalAnswer = '';
       let finalSources: SourceItem[] = [];
       let finalFollowUps: string[] = [];
+      let completed = false;
+      let progress: MessageItem["intelligenceProgress"];
+      const deadline = setTimeout(()=>controller.abort(new DOMException("Request deadline exceeded","TimeoutError")), 9*60_000);
 
       try {
+        await upsertConversation(user?.uid || '', updatedConv);
+        if (!opts?.regenerateMsgId) await saveMessage(user?.uid || '', effectiveConvId, userMsg);
+        controller.signal.throwIfAborted();
         const response = await fetch('/api/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
           body: JSON.stringify({
             query: userMsg.content,
+            caseId: effectiveConvId,
             mode,
             model,
             focusCategory,
             ollamaBaseUrl,
             ollamaModel,
-            history: priorHistory.slice(-8).map((m) => ({
+            history: priorHistory.filter(m => !localOnly || m.role === 'user' || m.model === model).slice(-8).map((m) => ({
               role: m.role,
               content: m.content.slice(0, 4000),
             })),
@@ -561,9 +593,12 @@ function OpenexApp() {
               followUps?: string[];
               cleanText?: string;
               providerNote?: string | null;
+              stage?: string;
+              progress?: MessageItem["intelligenceProgress"];
               error?: string;
             };
 
+            if(event.progress) progress=event.progress;
             if (event.type === 'meta') {
               if (event.providerNote) showToast(event.providerNote);
               setConversations((prev) =>
@@ -574,7 +609,7 @@ function OpenexApp() {
                         ...c,
                         messages: c.messages.map((m) =>
                           m.id === assistantMsgId
-                            ? { ...m, searchQueries: event.searchQueries || [] }
+                            ? { ...m, searchQueries: event.searchQueries || [], intelligenceStage: event.stage, intelligenceProgress: event.progress ?? m.intelligenceProgress }
                             : m
                         ),
                       }
@@ -595,6 +630,7 @@ function OpenexApp() {
                 )
               );
             } else if (event.type === 'done') {
+              completed = true;
               finalAnswer = event.cleanText ?? finalAnswer;
               finalSources = event.sources || [];
               finalFollowUps = event.followUps || [];
@@ -612,6 +648,7 @@ function OpenexApp() {
                                 content: finalAnswer,
                                 sources: finalSources,
                                 followUps: finalFollowUps,
+                                intelligenceProgress: progress,
                                 isStreaming: false,
                               }
                             : m
@@ -625,16 +662,24 @@ function OpenexApp() {
           }
         }
 
-        if (user) {
-          saveMessageToCloud(user.uid, effectiveConvId, {
+        controller.signal.throwIfAborted();
+        if (!completed) throw new Error('The response ended before completion.');
+        if(retryFiles.current?.id===assistantMsgId)retryFiles.current=null;
+        if (authReady) {
+          const savedAnswer: MessageItem = {
             ...assistantPlaceholder,
+            intelligenceProgress: progress,
             content: finalAnswer,
             sources: finalSources,
             followUps: finalFollowUps,
             isStreaming: false,
-          }).catch(() => {});
+          };
+          try { await saveMessage(user?.uid || '', effectiveConvId,savedAnswer); }
+          catch { showToast('Answer generated. Conversation save failed; retrying.'); void saveMessage(user?.uid || '',effectiveConvId,savedAnswer).catch(()=>showToast('The answer remains visible, but conversation save failed.')); }
         }
       } catch (err) {
+        const failure = (err as Error).name === 'AbortError' ? 'Cancelled. You can retry the request.' : err instanceof Error ? err.message : 'Request failed.';
+        if(authReady && (!abortRef.current || abortRef.current===controller)) void saveMessage(user?.uid || '',effectiveConvId,{...assistantPlaceholder,content:finalAnswer,isStreaming:false,error:failure,intelligenceProgress:progress}).catch(()=>{});
         if ((err as Error).name === 'AbortError') {
           setConversations((prev) =>
             prev.map((c) =>
@@ -643,7 +688,7 @@ function OpenexApp() {
                 : {
                     ...c,
                     messages: c.messages.map((m) =>
-                      m.id === assistantMsgId ? { ...m, isStreaming: false } : m
+                      m.id === assistantMsgId ? { ...m, isStreaming: false, error: "Cancelled. You can retry the request." } : m
                     ),
                   }
             )
@@ -658,7 +703,7 @@ function OpenexApp() {
                     ...c,
                     messages: c.messages.map((m) =>
                       m.id === assistantMsgId
-                        ? { ...m, isStreaming: false, error: message }
+                        ? { ...m, isStreaming: false, error: message, intelligenceProgress: progress }
                         : m
                     ),
                   }
@@ -666,21 +711,36 @@ function OpenexApp() {
           );
         }
       } finally {
-        setIsStreaming(false);
-        abortRef.current = null;
+        clearTimeout(deadline);
+        if(!completed && !controller.signal.aborted) controller.abort();
+        if (abortRef.current === controller) { setIsStreaming(false); abortRef.current = null; }
       }
     },
-    [activeConvId, activeSpaceId, conversations, dailySearchCount, focusCategory, mode, model, ollamaBaseUrl, ollamaModel, plan, showToast, spaces, user]
+    [activeConvId, activeSpaceId, conversations, dailySearchCount, focusCategory, mode, model, ollamaBaseUrl, ollamaModel, plan, showToast, spaces, user, authReady]
   );
 
   // Handlers
-  const handleRegenerate = (assistantMsgId: string) => {
+  const handleRegenerate = async (assistantMsgId: string) => {
     if (!activeConversation) return;
+    if (Boolean(activeConversation.localOnly) !== isAgentModel(model)) {
+      showToast('Select the original conversation type before regenerating.');
+      return;
+    }
     const idx = activeConversation.messages.findIndex((m) => m.id === assistantMsgId);
     if (idx <= 0) return;
     const userPromptMsg = activeConversation.messages[idx - 1];
     if (!userPromptMsg || userPromptMsg.role !== 'user') return;
-    runSearch(userPromptMsg.content, [], {
+    const retained=retryFiles.current?.id===assistantMsgId?retryFiles.current.files:[];
+    if(activeConversation.localOnly && !retained.length && userPromptMsg.attachments?.length){
+      try{
+        const response=await fetch('/api/brain/'+encodeURIComponent(activeConversation.id),{signal:AbortSignal.timeout(5000)});
+        if(!response.ok)throw new Error('Evidence archive unavailable');
+        const brain=await response.json() as {files?:{name:string;size_bytes:number}[]};
+        const missing=userPromptMsg.attachments.filter(attachment=>!brain.files?.some(file=>file.name===attachment.name&&file.size_bytes===attachment.sizeBytes));
+        if(missing.length){setQueryInput(userPromptMsg.content);showToast('Reattach missing evidence files before retrying.');return;}
+      }catch{showToast('Could not check the evidence archive. Try again.');return;}
+    }
+    runSearch(userPromptMsg.content, retained, {
       overrideConvId: activeConversation.id,
       overrideHistory: activeConversation.messages.slice(0, idx - 1),
       regenerateMsgId: assistantMsgId,
@@ -699,8 +759,8 @@ function OpenexApp() {
     };
     setConversations((prev) => prev.map((c) => (c.id === activeConversation.id ? nextConv : c)));
     const updatedMsg = nextConv.messages.find((m) => m.id === msgId);
-    if (user && updatedMsg) {
-      saveMessageToCloud(user.uid, activeConversation.id, updatedMsg).catch(() => {});
+    if (authReady && updatedMsg) {
+      saveMessage(user?.uid || '', activeConversation.id, updatedMsg).catch(() => {});
     }
     showToast('Feedback recorded.');
   };
@@ -710,7 +770,7 @@ function OpenexApp() {
     if (!target) return;
     const next = { ...target, pinned: !target.pinned, updatedAt: new Date().toISOString() };
     setConversations((prev) => prev.map((c) => (c.id === convId ? next : c)));
-    if (user) upsertConversation(user.uid, next).catch(() => {});
+    if (authReady) upsertConversation(user?.uid || '', next).catch(() => {});
   };
 
   const handleToggleConvBookmark = (convId: string) => {
@@ -718,7 +778,7 @@ function OpenexApp() {
     if (!target) return;
     const next = { ...target, bookmarked: !target.bookmarked, updatedAt: new Date().toISOString() };
     setConversations((prev) => prev.map((c) => (c.id === convId ? next : c)));
-    if (user) upsertConversation(user.uid, next).catch(() => {});
+    if (authReady) upsertConversation(user?.uid || '', next).catch(() => {});
     showToast(next.bookmarked ? 'Saved to Library.' : 'Removed from Library.');
   };
 
@@ -726,7 +786,7 @@ function OpenexApp() {
     setConversations((prev) => prev.filter((c) => c.id !== convId));
     setOpenTabIds((prev) => prev.filter((id) => id !== convId));
     if (activeConvId === convId) setActiveConvId(null);
-    if (user) deleteUserConversation(user.uid, convId).catch(() => {});
+    if (authReady) deleteUserConversation(user?.uid || '', convId).catch(() => {});
     showToast('Conversation deleted.');
   };
 
@@ -742,7 +802,7 @@ function OpenexApp() {
     const existing = bookmarks.find((b) => b.kind === 'article' && b.refId === article.id);
     if (existing) {
       setBookmarks((prev) => prev.filter((b) => b.id !== existing.id));
-      if (user) removeLibraryBookmark(user.uid, existing.id).catch(() => {});
+      if (authReady) removeLibraryBookmark(user?.uid || '', existing.id).catch(() => {});
       showToast('Removed from Library.');
       return;
     }
@@ -756,13 +816,13 @@ function OpenexApp() {
       createdAt: new Date().toISOString(),
     };
     setBookmarks((prev) => [newItem, ...prev]);
-    if (user) saveLibraryBookmark(user.uid, newItem).catch(() => {});
+    if (authReady) saveLibraryBookmark(user?.uid || '', newItem).catch(() => {});
     showToast('Saved to Library.');
   };
 
   const handleRemoveBookmark = (bookmarkId: string) => {
     setBookmarks((prev) => prev.filter((b) => b.id !== bookmarkId));
-    if (user) removeLibraryBookmark(user.uid, bookmarkId).catch(() => {});
+    if (authReady) removeLibraryBookmark(user?.uid || '', bookmarkId).catch(() => {});
   };
 
   const handleCreateSpace = (name: string, description: string, instructions: string) => {
@@ -777,19 +837,19 @@ function OpenexApp() {
       updatedAt: new Date().toISOString(),
     };
     setSpaces((prev) => [newSpace, ...prev]);
-    if (user) saveUserSpace(user.uid, newSpace).catch(() => {});
+    if (authReady) saveUserSpace(user?.uid || '', newSpace).catch(() => {});
     showToast(`Created Space "${name}".`);
   };
 
   const handleUpdateSpace = (updated: SpaceItem) => {
     setSpaces((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-    if (user) saveUserSpace(user.uid, updated).catch(() => {});
+    if (authReady) saveUserSpace(user?.uid || '', updated).catch(() => {});
   };
 
   const handleDeleteSpace = (spaceId: string) => {
     setSpaces((prev) => prev.filter((s) => s.id !== spaceId));
     if (activeSpaceId === spaceId) setActiveSpaceId('');
-    if (user) deleteUserSpace(user.uid, spaceId).catch(() => {});
+    if (authReady) deleteUserSpace(user?.uid || '', spaceId).catch(() => {});
     showToast('Space deleted.');
   };
 
@@ -811,7 +871,7 @@ function OpenexApp() {
     setSpaces((prev) =>
       prev.map((s) => (s.id === spaceId ? { ...s, documents: [...s.documents, newDoc] } : s))
     );
-    if (user) addSpaceDocumentToCloud(user.uid, spaceId, newDoc).catch(() => {});
+    if (authReady) addSpaceDocument(user?.uid || '', spaceId, newDoc).catch(() => {});
     showToast(`Added "${name}" to Space.`);
   };
 
@@ -821,24 +881,24 @@ function OpenexApp() {
         s.id === spaceId ? { ...s, documents: s.documents.filter((d) => d.id !== docId) } : s
       )
     );
-    if (user) deleteSpaceDocumentFromCloud(user.uid, spaceId, docId).catch(() => {});
+    if (authReady) deleteSpaceDocument(user?.uid || '', spaceId, docId).catch(() => {});
   };
 
   const handleThemeChange = (nextTheme: ThemeMode) => {
     setTheme(nextTheme);
-    if (user) updateUserPreferences(user.uid, { theme: nextTheme }).catch(() => {});
+    if (user) updateUserPreferences(user?.uid || '', { theme: nextTheme }).catch(() => {});
   };
 
   const handleDefaultModeChange = (nextMode: SearchModeId) => {
     setDefaultMode(nextMode);
     setMode(nextMode);
-    if (user) updateUserPreferences(user.uid, { defaultMode: nextMode }).catch(() => {});
+    if (user) updateUserPreferences(user?.uid || '', { defaultMode: nextMode }).catch(() => {});
   };
 
   const handleDefaultModelChange = (nextModel: string) => {
     setDefaultModel(nextModel);
     setModel(nextModel);
-    if (user) updateUserPreferences(user.uid, { defaultModel: nextModel }).catch(() => {});
+    if (user) updateUserPreferences(user?.uid || '', { defaultModel: nextModel }).catch(() => {});
   };
 
   const handleLogout = async () => {
@@ -890,6 +950,8 @@ function OpenexApp() {
 
   const navItems: Array<{ id: NavSection; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'home', label: 'Home', Icon: Home },
+    { id: 'bangladesh', label: 'Bangladesh HQ', Icon: ShieldCheck },
+    { id: 'owner', label: 'Owner console', Icon: ShieldCheck },
     { id: 'discover', label: 'Discover', Icon: Compass },
     { id: 'spaces', label: 'Spaces', Icon: Layers },
     { id: 'library', label: 'Library', Icon: Bookmark },
@@ -1384,6 +1446,25 @@ function OpenexApp() {
                 onExplorePrompt={(prompt, title) => runSearch(prompt, [], { overrideTitle: title })}
                 bookmarks={bookmarks}
                 onToggleArticleBookmark={handleToggleArticleBookmark}
+              />
+            )}
+
+            {activeNav === 'owner' && <OwnerConsole />}
+            {activeNav === 'bangladesh' && (
+              <BangladeshView
+                onCreated={({conversation,prompt}) => {
+                  setConversations(prev=>[conversation,...prev.filter(c=>c.id!==conversation.id)]);
+                  setActiveConvId(conversation.id);
+                  setOpenTabIds(prev=>[...prev.slice(-4),conversation.id]);
+                  setActiveSpaceId('');
+                  setModel(conversation.model);
+                  setMode('research');
+                  setFocusCategory('legal');
+                  setQueryInput(prompt);
+                  setReportState(prev=>({...prev,open:false}));
+                  setActiveNav('home');
+                }}
+                onOpen={id=>openConversation(id)}
               />
             )}
 

@@ -54,6 +54,30 @@ export const SEARCH_MODES: Array<{
 
 export const AI_MODELS: AIModelDefinition[] = [
   {
+    id: 'argus',
+    label: 'ARGUS',
+    provider: 'ollama',
+    backendModel: 'qwen3.5:4b',
+    description: 'Investigate documents, evidence, relationships and timelines.',
+    tier: 'free',
+  },
+  {
+    id: 'spectra',
+    label: 'SPECTRA',
+    provider: 'ollama',
+    backendModel: 'qwen3.5:4b',
+    description: 'Challenge findings, evaluate evidence and compare explanations.',
+    tier: 'free',
+  },
+  {
+    id: 'dual',
+    label: 'Dual Intelligence',
+    provider: 'ollama',
+    backendModel: 'qwen3.5:4b',
+    description: 'Independent ARGUS and SPECTRA analysis with a consolidated assessment.',
+    tier: 'free',
+  },
+  {
     id: 'openex-core',
     label: 'Openex Core',
     provider: 'gemini',
@@ -82,9 +106,9 @@ export const AI_MODELS: AIModelDefinition[] = [
   },
   {
     id: 'ollama-qwen',
-    label: 'Ollama · qwen3.5:4b',
+    label: 'Ollama · sec-math-llm',
     provider: 'ollama',
-    backendModel: 'qwen3.5:4b',
+    backendModel: 'sec-math-llm',
     description: 'Local Ollama server-side bridge (/api/chat proxy, configurable in Settings).',
     tier: 'free',
   },
@@ -132,7 +156,7 @@ export const PLAN_CONFIG: Record<
       'Openex Core and Openex Fast models',
       '40 searches & 5 research reports per day',
       'Up to 3 Spaces workspaces',
-      'Cloud-synced conversation history with Google Sign-In',
+      'Local MySQL conversation history and email accounts',
     ],
   },
   pro: {
